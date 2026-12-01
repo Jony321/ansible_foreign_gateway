@@ -45,6 +45,28 @@
 
 # --- Логика избирательного SNAT ---
 
+- name: Ensure netfilter-persistent plugins directory exists
+  ansible.builtin.file:
+    path: /usr/share/netfilter-persistent/plugins.d/
+    owner: root
+    group: root
+    mode: '0755'
+    state: directory
+
+- name: Deploy 20-foreign-snat netfilter-persistent plugin
+  ansible.builtin.template:
+    src: 20-foreign-snat.j2
+    dest: /usr/share/netfilter-persistent/plugins.d/20-foreign-snat
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Ensure netfilter-persistent service is enabled
+  ansible.builtin.systemd:
+    name: netfilter-persistent
+    enabled: yes
+    daemon_reload: yes
+
 - name: Нормализация переменной foreign_ip в список
   ansible.builtin.set_fact:
     foreign_ip_list: "{{ foreign_ip.split(',') if (foreign_ip is string) else foreign_ip }}"
@@ -88,7 +110,7 @@
     name: iptables-persistent
     state: present
 
-- name: Сохранение правил iptables v4
+- name: Сохранение правил iptables v4 (атомарно)
   ansible.builtin.shell:
-    cmd: "iptables-save > /etc/iptables/rules.v4"
+    cmd: "iptables-save > /etc/iptables/rules.v4.tmp && mv /etc/iptables/rules.v4.tmp /etc/iptables/rules.v4"
   changed_when: false

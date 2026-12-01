@@ -1,0 +1,81 @@
+#!/bin/bash
+# 20-foreign-snat — netfilter-persistent plugin
+# Idempotently ensures SNAT rules for VM subnet survive any iptables flush.
+# Managed by jony321.foreign_gateway Ansible role.
+#
+# This plugin runs AFTER 15-ip4tables (alphabetical order):
+#   - On "save": reapplies SNAT if flush removed it, then atomically rewrites rules.v4
+#   - On "start" (boot): verifies SNAT is present after iptables-restore
+#
+# Invoked by: netfilter-persistent {start,save,flush,…}
+set -e
+
+IPT="/sbin/iptables -w 5"
+IPT_SAVE="/sbin/iptables-save"
+
+{%- set vpp = vms_per_ip | default(5) | int %}
+{%- set subnet = vm_private_subnet | default('10.99.0.0/24') %}
+{%- set fallback_ip = foreign_ip_list[0] %}
+
+apply_snat() {
+    echo "20-foreign-snat: checking/adding SNAT rules for {{ subnet }}"
+
+{%- for ip in foreign_ip_list %}
+{%- set idx = loop.index0 %}
+    # SNAT Chunk {{ idx }}: 10.99.0.{{ 11 + idx * vpp }}-10.99.0.{{ 10 + (idx + 1) * vpp }} → {{ ip }}
+    $IPT -t nat -C POSTROUTING \
+        -o {{ foreign_interface }} \
+        -m iprange --src-range 10.99.0.{{ 11 + idx * vpp }}-10.99.0.{{ 10 + (idx + 1) * vpp }} \
+        -m comment --comment "SNAT Chunk {{ idx }}" \
+        -j SNAT --to-source {{ ip }} 2>/dev/null || \
+    $IPT -t nat -A POSTROUTING \
+        -o {{ foreign_interface }} \
+        -m iprange --src-range 10.99.0.{{ 11 + idx * vpp }}-10.99.0.{{ 10 + (idx + 1) * vpp }} \
+        -m comment --comment "SNAT Chunk {{ idx }}" \
+        -j SNAT --to-source {{ ip }}
+{%- endfor %}
+
+    # SNAT Fallback: entire subnet → first IP
+    $IPT -t nat -C POSTROUTING \
+        -s {{ subnet }} \
+        -o {{ foreign_interface }} \
+        -m comment --comment "SNAT Fallback for remaining VMs" \
+        -j SNAT --to-source {{ fallback_ip }} 2>/dev/null || \
+    $IPT -t nat -A POSTROUTING \
+        -s {{ subnet }} \
+        -o {{ foreign_interface }} \
+        -m comment --comment "SNAT Fallback for remaining VMs" \
+        -j SNAT --to-source {{ fallback_ip }}
+
+    echo "20-foreign-snat: SNAT rules verified"
+}
+
+save_rules() {
+    # Atomic write: don't truncate rules.v4 on failure
+    if $IPT_SAVE > /etc/iptables/rules.v4.tmp; then
+        mv /etc/iptables/rules.v4.tmp /etc/iptables/rules.v4
+        chmod 0640 /etc/iptables/rules.v4
+        echo "20-foreign-snat: rules saved atomically to /etc/iptables/rules.v4"
+    else
+        echo "20-foreign-snat: ERROR — iptables-save failed, rules.v4 NOT modified" >&2
+        return 1
+    fi
+}
+
+case "$1" in
+start|restart|reload|force-reload)
+    echo "20-foreign-snat: boot — ensuring SNAT rules"
+    apply_snat
+    ;;
+save)
+    echo "20-foreign-snat: save — reapplying SNAT and saving state"
+    apply_snat
+    save_rules
+    ;;
+*)
+    # flush, stop — intentionally do nothing.
+    # SNAT must survive netfilter-persistent flush.
+    ;;
+esac
+
+exit 0
