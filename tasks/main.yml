@@ -13,25 +13,47 @@
     state: present
     reload: true
 
-- name: Очистка старой конфигурации Netplan (german)
+# --- Netplan: внешний аплинк + bridge для ВМ ---
+
+- name: Remove legacy Netplan configuration (german)
   ansible.builtin.file:
     path: /etc/netplan/60-german-uplink.yaml
     state: absent
   notify: Apply Netplan
 
+- name: Remove legacy Netplan configuration (foreign)
+  ansible.builtin.file:
+    path: /etc/netplan/60-foreign-uplink.yaml
+    state: absent
+  notify: Apply Netplan
+
 - name: Generate permanent Netplan configuration
   ansible.builtin.template:
-    src: 60-foreign-uplink.yaml.j2
-    dest: /etc/netplan/60-foreign-uplink.yaml
+    src: 60-external-uplink.yaml.j2
+    dest: /etc/netplan/60-external-uplink.yaml
     owner: root
     group: root
     mode: '0600'
   notify: Apply Netplan
 
-- name: Generate dnsmasq configuration for vSwitch_DE
+# --- dnsmasq: DHCP для ВМ на bridge ---
+
+- name: Remove legacy dnsmasq configuration (vswitch_de)
+  ansible.builtin.file:
+    path: /etc/dnsmasq.d/vswitch_de.conf
+    state: absent
+  notify: Restart dnsmasq
+
+- name: Remove legacy dnsmasq configuration (br_vms)
+  ansible.builtin.file:
+    path: /etc/dnsmasq.d/br_vms.conf
+    state: absent
+  notify: Restart dnsmasq
+
+- name: Generate dnsmasq configuration for VM bridge
   ansible.builtin.template:
-    src: dnsmasq_vswitch_de.conf.j2
-    dest: /etc/dnsmasq.d/vswitch_de.conf
+    src: external_vswitch.conf.j2
+    dest: /etc/dnsmasq.d/external_vswitch.conf
     owner: root
     group: root
     mode: '0644'
@@ -42,53 +64,3 @@
     name: dnsmasq
     enabled: true
     state: started
-
-# --- Логика избирательного SNAT ---
-
-- name: Нормализация переменной foreign_ip в список
-  ansible.builtin.set_fact:
-    foreign_ip_list: "{{ foreign_ip.split(',') if (foreign_ip is string) else foreign_ip }}"
-
-- name: Удаление старого глобального правила MASQUERADE
-  ansible.builtin.iptables:
-    table: nat
-    chain: POSTROUTING
-    source: "{{ vm_private_subnet | default('10.99.0.0/24') }}"
-    out_interface: "{{ foreign_interface }}"
-    jump: MASQUERADE
-    state: absent
-
-- name: Настройка правил SNAT для чанков ВМ
-  ansible.builtin.iptables:
-    table: nat
-    chain: POSTROUTING
-    src_range: "10.99.0.{{ 11 + (my_idx | int) * (vms_per_ip | default(5) | int) }}-10.99.0.{{ 10 + ((my_idx | int) + 1) * (vms_per_ip | default(5) | int) }}"
-    out_interface: "{{ foreign_interface }}"
-    jump: SNAT
-    to_source: "{{ item }}"
-    comment: "SNAT Chunk {{ my_idx }}"
-    state: present
-  loop: "{{ foreign_ip_list }}"
-  loop_control:
-    index_var: my_idx
-
-- name: Добавление Fallback SNAT правила для всех остальных машин {{ vm_private_subnet }}
-  ansible.builtin.iptables:
-    table: nat
-    chain: POSTROUTING
-    source: "{{ vm_private_subnet | default('10.99.0.0/24') }}"
-    out_interface: "{{ foreign_interface }}"
-    jump: SNAT
-    to_source: "{{ foreign_ip_list[0] }}"
-    comment: "SNAT Fallback for remaining VMs"
-    state: present
-
-- name: Установка пакета iptables-persistent
-  ansible.builtin.package:
-    name: iptables-persistent
-    state: present
-
-- name: Сохранение правил iptables v4
-  ansible.builtin.shell:
-    cmd: "iptables-save > /etc/iptables/rules.v4"
-  changed_when: false

@@ -1,0 +1,6 @@
+# {{ ansible_managed }}
+interface={{ external_vm_bridge }}
+bind-interfaces
+dhcp-range={{ external_vm_dhcp_start }},{{ external_vm_dhcp_end }},255.255.255.0,12h
+dhcp-option=3,{{ external_vm_private_gateway }}
+dhcp-option=6,{{ external_vm_dns_servers | join(',') }}
