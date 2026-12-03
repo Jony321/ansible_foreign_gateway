@@ -3,36 +3,36 @@ network:
   version: 2
   renderer: networkd
   ethernets:
-    {{ foreign_interface }}:
+    {{ external_interface }}:
       dhcp4: false
       addresses:
-{% if foreign_ip is string %}
-        - {{ foreign_ip }}/{{ foreign_subnet_mask }}
+{% if external_ip is string %}
+        - {{ external_ip }}/{{ external_subnet_mask }}
 {% else %}
-{% for ip in foreign_ip %}
-        - {{ ip }}/{{ foreign_subnet_mask }}
+{% for ip in external_ip %}
+        - {{ ip }}/{{ external_subnet_mask }}
 {% endfor %}
 {% endif %}
       routes:
         - to: 0.0.0.0/0
-          via: {{ foreign_gateway }}
+          via: {{ external_gateway }}
           table: 200
       routing-policy:
-{% if foreign_ip is string %}
-        - from: {{ foreign_ip }}
+{% if external_ip is string %}
+        - from: {{ external_ip }}
           table: 200
 {% else %}
-{% for ip in foreign_ip %}
+{% for ip in external_ip %}
         - from: {{ ip }}
           table: 200
 {% endfor %}
 {% endif %}
-        - from: {{ vm_private_subnet }}
+        - from: {{ external_vm_private_subnet }}
           table: 200
   bridges:
-    vSwitch_DE:
+    {{ external_vm_bridge }}:
       addresses:
-        - {{ vm_private_gateway }}/24
+        - {{ external_vm_private_gateway }}/24
       parameters:
         stp: false
         forward-delay: 0

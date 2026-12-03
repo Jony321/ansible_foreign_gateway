@@ -1,8 +1,25 @@
 ---
-# Значения по умолчанию для роли german_gateway
-# german_gateway: 1.2.3.4
-# german_subnet: 1.2.3.1/28
-vm_private_subnet: 10.99.0.0/24
-vm_private_gateway: 10.99.0.1
-vms_per_ip: 5
-# Переменные german_interface и german_ip будут уникальными для каждого хоста и задаются в инвентаре
+# Значения по умолчанию для роли шлюза (external gateway).
+#
+# ВАЖНО: это безопасные заглушки (TEST-NET). Реальные значения задаются в
+# group_vars/hypervisors/external_gateway.yml (контроллер) и в host_vars:
+#   external_interface     — физический внешний интерфейс (uplink)
+#   external_ip            — список публичных IP (строка через запятую или список)
+#   external_subnet_mask   — префикс публичной подсети (например 28)
+#   external_gateway       — шлюз аплинка (next-hop для table 200)
+
+# Серая транзитная подсеть для виртуальных машин (CIDR).
+# Пока поддерживается только /24 (см. assert в роли iptables).
+external_vm_private_subnet: 198.51.100.0/24
+# IP-адрес шлюза ВМ на bridge (обычно .1 в подсети ВМ).
+external_vm_private_gateway: 198.51.100.1
+# Имя bridge для ВМ. НЕ переименовывать на существующих хостах:
+# к bridge привязаны виртуальные машины и libvirt.
+external_vm_bridge: vSwitch_DE
+# Диапазон DHCP, выдаваемый ВМ через dnsmasq.
+external_vm_dhcp_start: 198.51.100.10
+external_vm_dhcp_end: 198.51.100.250
+# DNS-серверы, выдаваемые ВМ по DHCP.
+external_vm_dns_servers:
+  - 8.8.8.8
+  - 1.1.1.1
