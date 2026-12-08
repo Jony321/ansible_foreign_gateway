@@ -59,6 +59,13 @@
     mode: '0644'
   notify: Restart dnsmasq
 
+# dnsmasq binds to the VM bridge (interface=vSwitch_DE), and Netplan creates
+# that bridge only in its handler. Flush pending handlers here so the bridge
+# exists before dnsmasq starts; otherwise dnsmasq fails with
+# "unknown interface vSwitch_DE" (and then fails to bind port 53).
+- name: Apply pending handlers (Netplan) before starting dnsmasq
+  ansible.builtin.meta: flush_handlers
+
 - name: Ensure dnsmasq service is enabled and started
   ansible.builtin.service:
     name: dnsmasq
