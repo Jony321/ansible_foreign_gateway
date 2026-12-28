@@ -1,0 +1,21 @@
+    # --- Правила для {{ external_vm_bridge }} и {{ external_interface }} (хост: {{ inventory_hostname }}) ---
+    # FORWARD и INPUT для bridge
+    - "-A FORWARD -i {{ external_vm_bridge }} -j ACCEPT -m comment --comment 'allow-{{ external_vm_bridge | lower }}-in'"
+    - "-A FORWARD -o {{ external_vm_bridge }} -j ACCEPT -m comment --comment 'allow-{{ external_vm_bridge | lower }}-out'"
+    - "-A INPUT -i {{ external_vm_bridge }} -p udp --dport 67:68 --sport 67:68 -j ACCEPT -m comment --comment '{{ external_vm_bridge | lower }}-dhcp'"
+    - "-A INPUT -i {{ external_vm_bridge }} -p udp --dport 53 -j ACCEPT -m comment --comment '{{ external_vm_bridge | lower }}-dns-udp'"
+    - "-A INPUT -i {{ external_vm_bridge }} -p tcp --dport 53 -j ACCEPT -m comment --comment '{{ external_vm_bridge | lower }}-dns-tcp'"
+    # SNAT
+{% if external_ip | length > 1 %}
+{% set prefix = external_snat_start_ip.split('.')[0:3] | join('.') %}
+{% set start_oct = external_snat_start_ip.split('.')[3] | int %}
+{% set vms_per_ip = external_snat_vms_per_ip | default(1) | int %}
+{% for ip in external_ip %}
+{% set cur_start = start_oct + (loop.index0 * vms_per_ip) %}
+{% set cur_end = cur_start + vms_per_ip - 1 %}
+    - "-t nat -A POSTROUTING -o {{ external_interface }} -m iprange --src-range {{ prefix }}.{{ cur_start }}-{{ prefix }}.{{ cur_end }} -m comment --comment SNAT_Chunk_{{ loop.index0 }} -j SNAT --to-source {{ ip }}"
+{% endfor %}
+    - "-t nat -A POSTROUTING -s {{ external_vm_private_subnet }} -o {{ external_interface }} -m comment --comment SNAT_Fallback_for_remaining_VMs -j SNAT --to-source {{ external_ip[0] }}"
+{% else %}
+    - "-t nat -A POSTROUTING -s {{ external_vm_private_subnet }} -o {{ external_interface }} -m comment --comment SNAT_Single_IP -j SNAT --to-source {{ external_ip[0] }}"
+{% endif %}

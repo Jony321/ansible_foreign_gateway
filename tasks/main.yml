@@ -1,4 +1,21 @@
 ---
+# Проверяем обязательные переменные хоста до внесения изменений в систему
+- name: Validate required host variables
+  ansible.builtin.assert:
+    that:
+      - external_interface is defined
+      - external_ip is defined
+      - external_ip is iterable and external_ip is not string
+      - external_gateway is defined
+      - external_subnet_mask is defined
+    fail_msg: >-
+      Ошибка в host_vars хоста {{ inventory_hostname }}:
+      Необходимо обязательно задать:
+        - external_interface (имя интерфейса, например eno2)
+        - external_ip (строго список IP, например ["192.0.2.2"])
+        - external_gateway (IP шлюза аплинка)
+        - external_subnet_mask (маска подсети числом, например 28)
+
 - name: Install dnsmasq package
   ansible.builtin.apt:
     name: dnsmasq
@@ -59,10 +76,8 @@
     mode: '0644'
   notify: Restart dnsmasq
 
-# dnsmasq binds to the VM bridge (interface=vSwitch_DE), and Netplan creates
-# that bridge only in its handler. Flush pending handlers here so the bridge
-# exists before dnsmasq starts; otherwise dnsmasq fails with
-# "unknown interface vSwitch_DE" (and then fails to bind port 53).
+# dnsmasq привязан к интерфейсу vSwitch_DE. Применяем Netplan до старта службы,
+# иначе dnsmasq завершится с ошибкой из-за отсутствующего bridge в системе.
 - name: Apply pending handlers (Netplan) before starting dnsmasq
   ansible.builtin.meta: flush_handlers
 
@@ -71,3 +86,28 @@
     name: dnsmasq
     enabled: true
     state: started
+
+# --- Генерация сниппета для iptables.yml ---
+
+- name: Render iptables snippet for sorrowless.iptables
+  ansible.builtin.set_fact:
+    _iptables_raw_rules_snippet: "{{ lookup('ansible.builtin.template', 'iptables_snippet.yml.j2') }}"
+
+# Сохраняем сниппет на локальной машине (контроллере).
+# check_mode: false гарантирует создание файла даже при запуске ansible-playbook с флагом --check.
+- name: Save iptables snippet to local file on controller
+  ansible.builtin.copy:
+    content: "{{ _iptables_raw_rules_snippet }}"
+    dest: "/tmp/iptables_{{ inventory_hostname }}.yml"
+    mode: '0644'
+  delegate_to: localhost
+  check_mode: false
+
+- name: Display required iptables rules
+  ansible.builtin.debug:
+    msg:
+      - "================================================================================"
+      - "Сниппет для вставки в host_vars/{{ inventory_hostname }}/iptables.yml (под raw_rules:)"
+      - "Также сохранен в файл на контроллере: /tmp/iptables_{{ inventory_hostname }}.yml"
+      - "================================================================================"
+      - "{{ _iptables_raw_rules_snippet }}"
